@@ -1,3 +1,7 @@
+ARG DJANGO_IMAGE
+
+FROM ${DJANGO_IMAGE} AS django-static
+
 FROM nginx:stable-alpine3.19-slim
 
 RUN rm /etc/nginx/conf.d/default.conf
@@ -11,6 +15,9 @@ RUN apk upgrade busybox --repository=http://dl-cdn.alpinelinux.org/alpine/edge/m
 ARG APP_USER=nginx
 
 RUN mkdir /src
+
+# Static files collected at build time in hms_app; served from /src/collected_static/hms/
+COPY --from=django-static /src/hms_app/collected_static /src/collected_static
 
 RUN chown -R $APP_USER:$APP_USER /src && chmod -R 755 /src && \
         chown -R $APP_USER:$APP_USER /var/cache/nginx && \

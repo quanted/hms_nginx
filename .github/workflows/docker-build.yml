@@ -1,10 +1,20 @@
 name: Create and publish a Docker image
 
-on: [push]
+on:
+  push:
+    branches: ['**']
+  repository_dispatch:
+    types: [django-image-updated]
+  workflow_dispatch:
+    inputs:
+      django_tag:
+        description: hms_app tag to copy static from
+        required: true
 
 env:
   REGISTRY: ghcr.io
   NGINX_IMAGE: "quanted/hms-nginx"
+  DJANGO_IMAGE: "quanted/hms_app"
 
 jobs:
   build-nginx:
@@ -15,7 +25,24 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
+
+      - name: Resolve tags
+        id: tags
+        env:
+          PAYLOAD_TAG: ${{ github.event.client_payload.django_tag }}
+          INPUT_TAG: ${{ inputs.django_tag }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # Dispatch payload > manual input > floating branch tag (e.g. hms_app:dev-kube)
+          DJANGO_TAG="${PAYLOAD_TAG:-${INPUT_TAG:-${GITHUB_REF_NAME//\//-}}}"
+          if [ "$EVENT" = "repository_dispatch" ]; then
+            NGINX_TAG="$DJANGO_TAG"   # nginx tag matches the django build it came from
+          else
+            NGINX_TAG="${GITHUB_REF_NAME//\//-}-${GITHUB_SHA}"
+          fi
+          echo "django_tag=$DJANGO_TAG" >> "$GITHUB_OUTPUT"
+          echo "nginx_tag=$NGINX_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Log in to the Container registry
         uses: docker/login-action@f054a8b539a109f9f41c372932f1ae047eff08c9
@@ -30,11 +57,14 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.NGINX_IMAGE }}
           tags: |
-              type=raw,value=${{github.ref_name}}-${{github.sha}}
+              type=raw,value=${{ steps.tags.outputs.nginx_tag }}
 
       - name: Build and push Docker image
         uses: docker/build-push-action@ad44023a93711e3deb337508980b4b5e9bcdc5dc
         with:
+          context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            DJANGO_IMAGE=${{ env.REGISTRY }}/${{ env.DJANGO_IMAGE }}:${{ steps.tags.outputs.django_tag }}
